@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+dist/
+
+# Environment & secrets
+.env
+*.key
+
+# OS / Editor
+.DS_Store
+.vscode/
+
+data/
