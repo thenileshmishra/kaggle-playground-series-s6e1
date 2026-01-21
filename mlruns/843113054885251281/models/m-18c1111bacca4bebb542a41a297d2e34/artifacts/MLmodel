@@ -1,0 +1,22 @@
+artifact_path: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/models/m-18c1111bacca4bebb542a41a297d2e34/artifacts
+flavors:
+  catboost:
+    catboost_version: 1.2.8
+    code: null
+    data: model.cb
+    model_type: CatBoostRegressor
+    save_format: cbm
+  python_function:
+    data: model.cb
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.catboost
+    python_version: 3.13.7
+mlflow_version: 3.8.1
+model_id: m-18c1111bacca4bebb542a41a297d2e34
+model_size_bytes: 1219772
+model_uuid: m-18c1111bacca4bebb542a41a297d2e34
+prompts: null
+run_id: 4a0bc5cfcf05407682040dcfaa2fbdee
+utc_time_created: '2026-01-21 11:21:50.890665'

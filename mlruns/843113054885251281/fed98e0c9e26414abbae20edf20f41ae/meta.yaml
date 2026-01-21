@@ -1,0 +1,15 @@
+artifact_uri: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/fed98e0c9e26414abbae20edf20f41ae/artifacts
+deleted_time: 1768994500466
+end_time: 1768992829462
+entry_point_name: ''
+experiment_id: '843113054885251281'
+lifecycle_stage: deleted
+run_id: fed98e0c9e26414abbae20edf20f41ae
+run_name: lasso_model
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1768992820519
+status: 3
+tags: []
+user_id: nileshmishra

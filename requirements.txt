@@ -1,0 +1,16 @@
+# Core ML Libraries
+pandas
+numpy
+scikit-learn
+catboost
+
+# Visualization
+matplotlib
+seaborn
+
+# MLflow for experiment tracking
+mlflow
+
+# Jupyter for notebooks
+jupyter
+ipykernel

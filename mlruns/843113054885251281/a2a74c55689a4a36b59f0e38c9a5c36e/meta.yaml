@@ -1,0 +1,14 @@
+artifact_uri: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/a2a74c55689a4a36b59f0e38c9a5c36e/artifacts
+end_time: 1768994289764
+entry_point_name: ''
+experiment_id: '843113054885251281'
+lifecycle_stage: active
+run_id: a2a74c55689a4a36b59f0e38c9a5c36e
+run_name: random_forest_model
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1768994222393
+status: 3
+tags: []
+user_id: nileshmishra

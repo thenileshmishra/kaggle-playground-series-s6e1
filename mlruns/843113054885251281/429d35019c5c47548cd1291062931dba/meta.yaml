@@ -1,0 +1,15 @@
+artifact_uri: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/429d35019c5c47548cd1291062931dba/artifacts
+deleted_time: 1768994500449
+end_time: 1768992820514
+entry_point_name: ''
+experiment_id: '843113054885251281'
+lifecycle_stage: deleted
+run_id: 429d35019c5c47548cd1291062931dba
+run_name: linear_regression_model
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1768992811636
+status: 3
+tags: []
+user_id: nileshmishra

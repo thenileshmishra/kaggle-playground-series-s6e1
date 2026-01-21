@@ -1,0 +1,22 @@
+artifact_path: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/models/m-fc5de911c4064ba68282ddd71af92a2d/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.pkl
+    predict_fn: predict
+    python_version: 3.13.7
+  sklearn:
+    code: null
+    pickled_model: model.pkl
+    serialization_format: cloudpickle
+    sklearn_version: 1.8.0
+mlflow_version: 3.8.1
+model_id: m-fc5de911c4064ba68282ddd71af92a2d
+model_size_bytes: 2944
+model_uuid: m-fc5de911c4064ba68282ddd71af92a2d
+prompts: null
+run_id: e7f9f50f1686470c8c6a5108056a8855
+utc_time_created: '2026-01-21 11:16:55.418046'

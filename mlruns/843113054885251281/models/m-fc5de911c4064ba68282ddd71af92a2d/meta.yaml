@@ -1,0 +1,10 @@
+artifact_location: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/models/m-fc5de911c4064ba68282ddd71af92a2d/artifacts
+creation_timestamp: 1768994215402
+experiment_id: '843113054885251281'
+last_updated_timestamp: 1768994218073
+model_id: m-fc5de911c4064ba68282ddd71af92a2d
+model_type: null
+name: model
+source_run_id: e7f9f50f1686470c8c6a5108056a8855
+status: 2
+status_message: null
