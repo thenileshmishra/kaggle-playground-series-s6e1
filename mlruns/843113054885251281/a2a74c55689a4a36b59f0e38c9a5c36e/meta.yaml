@@ -1,8 +1,9 @@
 artifact_uri: /Users/nileshmishra/Kaggel/playground-series-s6e1/mlruns/843113054885251281/a2a74c55689a4a36b59f0e38c9a5c36e/artifacts
+deleted_time: 1769084478232
 end_time: 1768994289764
 entry_point_name: ''
 experiment_id: '843113054885251281'
-lifecycle_stage: active
+lifecycle_stage: deleted
 run_id: a2a74c55689a4a36b59f0e38c9a5c36e
 run_name: random_forest_model
 source_name: ''

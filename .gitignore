@@ -17,3 +17,10 @@ dist/
 .vscode/
 
 data/
+
+# ML artifacts
+catboost_info/
+mlruns/
+
+# DVC
+/features/*.csv

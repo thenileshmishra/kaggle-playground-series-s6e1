@@ -3,6 +3,9 @@ pandas
 numpy
 scikit-learn
 catboost
+xgboost
+lightgbm
+optuna
 
 # Visualization
 matplotlib
@@ -10,6 +13,10 @@ seaborn
 
 # MLflow for experiment tracking
 mlflow
+
+# DVC for data versioning
+dvc
+pyyaml
 
 # Jupyter for notebooks
 jupyter

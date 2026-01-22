@@ -7,8 +7,9 @@ from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.compose import ColumnTransformer
 
 from training.config import (
-    TRAIN_PATH,
-    TEST_PATH,
+    TRAIN_FEATURES_PATH,
+    TEST_FEATURES_PATH,
+    ORIGINAL_TEST_PATH,
     TARGET_COL,
     ID_COL,
     RANDOM_STATE,
@@ -17,10 +18,16 @@ from training.config import (
 
 
 def load_data():
-    """Load train and test datasets."""
-    train_df = pd.read_csv(TRAIN_PATH)
-    test_df = pd.read_csv(TEST_PATH)
+    """Load feature engineered train and test datasets."""
+    train_df = pd.read_csv(TRAIN_FEATURES_PATH)
+    test_df = pd.read_csv(TEST_FEATURES_PATH)
     return train_df, test_df
+
+
+def load_test_ids():
+    """Load test IDs from original test file for submission."""
+    original_test = pd.read_csv(ORIGINAL_TEST_PATH, usecols=[ID_COL])
+    return original_test[ID_COL]
 
 
 def detect_column_types(df):
@@ -32,18 +39,16 @@ def detect_column_types(df):
 
 def get_features_and_target(df, is_train=True):
     """Extract features and target from dataframe."""
-    # Exclude ID and target columns from features
-    exclude_cols = [ID_COL]
     if is_train:
-        exclude_cols.append(TARGET_COL)
-
-    feature_cols = [col for col in df.columns if col not in exclude_cols]
-    X = df[feature_cols]
-
-    if is_train:
+        # For training data, separate features and target
+        if TARGET_COL not in df.columns:
+            raise ValueError(f"Target column '{TARGET_COL}' not found in training data")
+        X = df.drop(columns=[TARGET_COL])
         y = df[TARGET_COL]
         return X, y
-    return X
+    else:
+        # For test data, all columns are features
+        return df
 
 
 def create_preprocessor(X):
@@ -68,7 +73,7 @@ def prepare_data():
 
     X, y = get_features_and_target(train_df, is_train=True)
     X_test = get_features_and_target(test_df, is_train=False)
-    test_ids = test_df[ID_COL]
+    test_ids = load_test_ids()
 
     X_train, X_val, y_train, y_val = train_test_split(
         X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE
