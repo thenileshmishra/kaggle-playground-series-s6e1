@@ -6,10 +6,11 @@ import mlflow.catboost
 import yaml
 import optuna
 import numpy as np
-from sklearn.linear_model import LinearRegression, Lasso
+from sklearn.linear_model import LinearRegression, Lasso, Ridge
 from sklearn.model_selection import cross_val_score, KFold
 from sklearn.metrics import mean_squared_error
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import PolynomialFeatures
 from catboost import CatBoostRegressor
 
 from training.config import (
@@ -180,6 +181,84 @@ def train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=
     return full_pipeline, val_rmse, preprocessor
 
 
+def train_polynomial_regression_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=None, y_full=None):
+    """Train Polynomial Regression with Optuna tuning for degree and Ridge alpha."""
+    setup_mlflow()
+    preprocessor = create_preprocessor(X_train)
+    X_train_t = preprocessor.fit_transform(X_train)
+    X_val_t = preprocessor.transform(X_val)
+
+    kfold = KFold(n_splits=N_FOLDS, shuffle=True, random_state=RANDOM_STATE)
+
+    def objective(trial):
+        degree = trial.suggest_int("degree", 2, 3)
+        alpha = trial.suggest_float("alpha", 1e-4, 100.0, log=True)
+
+        poly = PolynomialFeatures(degree=degree, include_bias=False)
+        X_poly = poly.fit_transform(X_train_t)
+
+        model = Ridge(alpha=alpha, random_state=RANDOM_STATE)
+        scores = cross_val_score(model, X_poly, y_train, cv=kfold, scoring="neg_root_mean_squared_error")
+        return -scores.mean()
+
+    print(f"\nTuning Polynomial Regression with {n_trials} Optuna trials...")
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=n_trials, show_progress_bar=True)
+
+    best_degree = study.best_params["degree"]
+    best_alpha = study.best_params["alpha"]
+    print(f"Best degree: {best_degree} | Best alpha: {best_alpha:.6f} | Best CV RMSE: {study.best_value:.4f}")
+
+    with mlflow.start_run(run_name="polynomial_regression_tuned"):
+        log_dataset_info()
+        mlflow.log_param("model_type", "PolynomialRegression")
+        mlflow.log_param("degree", best_degree)
+        mlflow.log_param("alpha", best_alpha)
+        mlflow.log_param("n_folds", N_FOLDS)
+        mlflow.log_param("n_optuna_trials", n_trials)
+
+        # Create polynomial features
+        poly = PolynomialFeatures(degree=best_degree, include_bias=False)
+        X_train_poly = poly.fit_transform(X_train_t)
+        X_val_poly = poly.transform(X_val_t)
+
+        model = Ridge(alpha=best_alpha, random_state=RANDOM_STATE)
+        model.fit(X_train_poly, y_train)
+
+        y_pred_val = model.predict(X_val_poly)
+        val_rmse = np.sqrt(mean_squared_error(y_val, y_pred_val))
+
+        mlflow.log_metric("cv_rmse", study.best_value)
+        mlflow.log_metric("val_rmse", val_rmse)
+
+        # Retrain on full data (train + val) if provided
+        if X_full is not None and y_full is not None:
+            print("Retraining on full data (train + val)...")
+            full_preprocessor = create_preprocessor(X_full)
+            full_pipeline = Pipeline([
+                ("preprocessor", full_preprocessor),
+                ("polynomial", PolynomialFeatures(degree=best_degree, include_bias=False)),
+                ("regressor", Ridge(alpha=best_alpha, random_state=RANDOM_STATE))
+            ])
+            full_pipeline.fit(X_full, y_full)
+            mlflow.log_param("retrained_on_full_data", True)
+            mlflow.sklearn.log_model(full_pipeline, "model")
+            print(f"PolynomialRegression | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f} | Retrained on full data")
+            return full_pipeline, val_rmse, preprocessor
+        else:
+            # Create full pipeline for prediction
+            full_pipeline = Pipeline([
+                ("preprocessor", create_preprocessor(X_train)),
+                ("polynomial", PolynomialFeatures(degree=best_degree, include_bias=False)),
+                ("regressor", Ridge(alpha=best_alpha, random_state=RANDOM_STATE))
+            ])
+            full_pipeline.fit(X_train, y_train)
+            mlflow.sklearn.log_model(full_pipeline, "model")
+            print(f"PolynomialRegression | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
+
+    return full_pipeline, val_rmse, preprocessor
+
+
 def train_catboost_with_optuna(
     X_train,
     y_train,
@@ -189,10 +268,17 @@ def train_catboost_with_optuna(
     X_full=None,
     y_full=None,
     seeds=(42, 2023, 777),
+    use_gpu=True,
 ):
-    """Improved CatBoost training with Optuna + CV + multi-seed ensembling."""
+    """Improved CatBoost training with Optuna + CV + multi-seed ensembling.
+
+    Args:
+        use_gpu: If True, use GPU for training (L4 GPU compatible).
+    """
 
     setup_mlflow()
+    task_type = "GPU" if use_gpu else "CPU"
+    print(f"CatBoost task_type: {task_type}")
     _, categorical_cols = detect_column_types(X_train)
     cat_features = [X_train.columns.get_loc(col) for col in categorical_cols]
 
@@ -228,9 +314,9 @@ def train_catboost_with_optuna(
                 "bagging_temperature", 0.0, 1.0
             ),
 
-            # TREE STRUCTURE
+            # TREE STRUCTURE (GPU supports SymmetricTree and Lossguide)
             "grow_policy": trial.suggest_categorical(
-                "grow_policy", ["SymmetricTree", "Depthwise"]
+                "grow_policy", ["SymmetricTree", "Lossguide"] if use_gpu else ["SymmetricTree", "Depthwise"]
             ),
 
             # NOISE REGULARIZATION
@@ -239,6 +325,7 @@ def train_catboost_with_optuna(
             ),
 
             "loss_function": "RMSE",
+            "task_type": task_type,
             "verbose": False,
         }
 
@@ -251,6 +338,7 @@ def train_catboost_with_optuna(
             model = CatBoostRegressor(
                 **params,
                 random_seed=RANDOM_STATE,
+                devices="0",
             )
 
             model.fit(
@@ -280,6 +368,7 @@ def train_catboost_with_optuna(
     with mlflow.start_run(run_name="catboost_tuned_v2"):
         log_dataset_info()
         mlflow.log_param("model_type", "CatBoost")
+        mlflow.log_param("task_type", task_type)
         mlflow.log_param("n_folds", N_FOLDS)
         mlflow.log_param("n_optuna_trials", n_trials)
         mlflow.log_param("n_seeds", len(seeds))
@@ -295,6 +384,8 @@ def train_catboost_with_optuna(
             model = CatBoostRegressor(
                 **best_params,
                 loss_function="RMSE",
+                task_type=task_type,
+                devices="0",
                 random_seed=seed,
                 verbose=False,
             )
@@ -329,6 +420,8 @@ def train_catboost_with_optuna(
                 final_model = CatBoostRegressor(
                     **best_params,
                     loss_function="RMSE",
+                    task_type=task_type,
+                    devices="0",
                     random_seed=seed,
                     verbose=False,
                 )
@@ -391,8 +484,12 @@ def train_all_models(X_train, y_train, X_val, y_val, n_trials=30, retrain_on_ful
     lasso_model, lasso_rmse, lasso_prep = train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full)
     results["lasso"] = {"model": lasso_model, "rmse": lasso_rmse, "preprocessor": lasso_prep}
 
-    # CatBoost with Optuna
-    cat_model, cat_rmse, cat_features = train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full)
+    # Polynomial Regression with Optuna
+    poly_model, poly_rmse, poly_prep = train_polynomial_regression_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full)
+    results["polynomial"] = {"model": poly_model, "rmse": poly_rmse, "preprocessor": poly_prep}
+
+    # CatBoost with Optuna (GPU enabled)
+    cat_model, cat_rmse, cat_features = train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full, use_gpu=True)
     results["catboost"] = {"model": cat_model, "rmse": cat_rmse, "cat_features": cat_features}
 
     # Summary
