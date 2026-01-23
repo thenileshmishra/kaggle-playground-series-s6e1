@@ -1,7 +1,7 @@
 """Main script to run the training pipeline."""
 
 from training.data_loader import prepare_data
-from training.model import train_all_models
+from training.model import train_all_models, predict_catboost_ensemble
 from training.predict import save_submission
 
 
@@ -24,7 +24,8 @@ def main():
     best_result = results[best_model_name]
 
     if best_model_name == "catboost":
-        predictions = best_result["model"].predict(X_test)
+        # CatBoost returns list of models - average their predictions
+        predictions = predict_catboost_ensemble(best_result["model"], X_test)
     else:
         predictions = best_result["model"].predict(X_test)
 

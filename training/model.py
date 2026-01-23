@@ -26,6 +26,12 @@ optuna.logging.set_verbosity(optuna.logging.WARNING)
 N_FOLDS = 5
 
 
+def predict_catboost_ensemble(models, X):
+    """Average predictions from multiple CatBoost models."""
+    preds = [m.predict(X) for m in models]
+    return np.mean(preds, axis=0)
+
+
 def get_dataset_version():
     """Get dataset version from DVC files."""
     train_dvc_path = str(TRAIN_FEATURES_PATH) + ".dvc"
@@ -174,8 +180,18 @@ def train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=
     return full_pipeline, val_rmse, preprocessor
 
 
-def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=None, y_full=None):
-    """Train CatBoost with Optuna tuning and K-Fold CV, then retrain on full data."""
+def train_catboost_with_optuna(
+    X_train,
+    y_train,
+    X_val,
+    y_val,
+    n_trials=30,
+    X_full=None,
+    y_full=None,
+    seeds=(42, 2023, 777),
+):
+    """Improved CatBoost training with Optuna + CV + multi-seed ensembling."""
+
     setup_mlflow()
     _, categorical_cols = detect_column_types(X_train)
     cat_features = [X_train.columns.get_loc(col) for col in categorical_cols]
@@ -183,24 +199,73 @@ def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_fu
     kfold = KFold(n_splits=N_FOLDS, shuffle=True, random_state=RANDOM_STATE)
 
     def objective(trial):
+        learning_rate = trial.suggest_float(
+            "learning_rate", 0.005, 0.15, log=True
+        )
+
+        # Coupled iterations (important)
+        if learning_rate < 0.02:
+            iterations = trial.suggest_int("iterations", 2000, 5000)
+        else:
+            iterations = trial.suggest_int("iterations", 500, 2000)
+
         params = {
-            "iterations": trial.suggest_int("iterations", 100, 1000),
-            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
-            "depth": trial.suggest_int("depth", 4, 10),
-            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1e-3, 10.0, log=True),
-            "random_seed": RANDOM_STATE,
+            "iterations": iterations,
+            "learning_rate": learning_rate,
+            "depth": trial.suggest_int("depth", 6, 10),
+
+            # REGULARIZATION
+            "l2_leaf_reg": trial.suggest_float(
+                "l2_leaf_reg", 1.0, 100.0, log=True
+            ),
+            "min_data_in_leaf": trial.suggest_int(
+                "min_data_in_leaf", 1, 50
+            ),
+
+            # SUBSAMPLING
+            "rsm": trial.suggest_float("rsm", 0.5, 1.0),
+            "bagging_temperature": trial.suggest_float(
+                "bagging_temperature", 0.0, 1.0
+            ),
+
+            # TREE STRUCTURE
+            "grow_policy": trial.suggest_categorical(
+                "grow_policy", ["SymmetricTree", "Depthwise"]
+            ),
+
+            # NOISE REGULARIZATION
+            "random_strength": trial.suggest_float(
+                "random_strength", 0.0, 2.0
+            ),
+
+            "loss_function": "RMSE",
             "verbose": False,
         }
 
         rmse_scores = []
+
         for train_idx, val_idx in kfold.split(X_train):
             X_tr, X_vl = X_train.iloc[train_idx], X_train.iloc[val_idx]
             y_tr, y_vl = y_train.iloc[train_idx], y_train.iloc[val_idx]
 
-            model = CatBoostRegressor(**params)
-            model.fit(X_tr, y_tr, cat_features=cat_features, eval_set=(X_vl, y_vl), early_stopping_rounds=50, verbose=False)
-            y_pred = model.predict(X_vl)
-            rmse_scores.append(np.sqrt(mean_squared_error(y_vl, y_pred)))
+            model = CatBoostRegressor(
+                **params,
+                random_seed=RANDOM_STATE,
+            )
+
+            model.fit(
+                X_tr,
+                y_tr,
+                cat_features=cat_features,
+                eval_set=(X_vl, y_vl),
+                early_stopping_rounds=100,
+                verbose=False,
+            )
+
+            preds = model.predict(X_vl)
+            rmse_scores.append(
+                np.sqrt(mean_squared_error(y_vl, preds))
+            )
 
         return np.mean(rmse_scores)
 
@@ -209,46 +274,88 @@ def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_fu
     study.optimize(objective, n_trials=n_trials, show_progress_bar=True)
 
     best_params = study.best_params
-    print(f"Best params: {best_params}")
+    print("Best params:", best_params)
     print(f"Best CV RMSE: {study.best_value:.4f}")
 
-    with mlflow.start_run(run_name="catboost_tuned"):
+    with mlflow.start_run(run_name="catboost_tuned_v2"):
         log_dataset_info()
         mlflow.log_param("model_type", "CatBoost")
         mlflow.log_param("n_folds", N_FOLDS)
         mlflow.log_param("n_optuna_trials", n_trials)
+        mlflow.log_param("n_seeds", len(seeds))
+
         for k, v in best_params.items():
             mlflow.log_param(k, v)
 
-        best_params["random_seed"] = RANDOM_STATE
-        best_params["verbose"] = 100
+        # ---------- MULTI-SEED ENSEMBLE ----------
+        models = []
+        val_preds = []
 
-        model = CatBoostRegressor(**best_params)
-        model.fit(X_train, y_train, cat_features=cat_features, eval_set=(X_val, y_val), early_stopping_rounds=50)
+        for seed in seeds:
+            model = CatBoostRegressor(
+                **best_params,
+                loss_function="RMSE",
+                random_seed=seed,
+                verbose=False,
+            )
 
-        y_pred_val = model.predict(X_val)
-        val_rmse = np.sqrt(mean_squared_error(y_val, y_pred_val))
+            model.fit(
+                X_train,
+                y_train,
+                cat_features=cat_features,
+                eval_set=(X_val, y_val),
+                early_stopping_rounds=100,
+                verbose=False,
+            )
+
+            models.append(model)
+            val_preds.append(model.predict(X_val))
+
+        val_preds = np.mean(val_preds, axis=0)
+        val_rmse = np.sqrt(mean_squared_error(y_val, val_preds))
 
         mlflow.log_metric("cv_rmse", study.best_value)
         mlflow.log_metric("val_rmse", val_rmse)
 
-        # Retrain on full data (train + val) if provided
+        # ---------- RETRAIN ON FULL DATA ----------
         if X_full is not None and y_full is not None:
-            print("Retraining on full data (train + val)...")
             _, cat_cols_full = detect_column_types(X_full)
-            cat_features_full = [X_full.columns.get_loc(col) for col in cat_cols_full]
+            cat_features_full = [
+                X_full.columns.get_loc(col) for col in cat_cols_full
+            ]
 
-            final_model = CatBoostRegressor(**best_params)
-            final_model.fit(X_full, y_full, cat_features=cat_features_full, verbose=100)
+            final_models = []
+            for seed in seeds:
+                final_model = CatBoostRegressor(
+                    **best_params,
+                    loss_function="RMSE",
+                    random_seed=seed,
+                    verbose=False,
+                )
+                final_model.fit(
+                    X_full,
+                    y_full,
+                    cat_features=cat_features_full,
+                    verbose=False,
+                )
+                final_models.append(final_model)
+
             mlflow.log_param("retrained_on_full_data", True)
-            mlflow.catboost.log_model(final_model, "model")
-            print(f"\nCatBoost | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f} | Retrained on full data")
-            return final_model, val_rmse, cat_features_full
-        else:
-            mlflow.catboost.log_model(model, "model")
-            print(f"\nCatBoost | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
+            mlflow.catboost.log_model(final_models[0], "model")
 
-    return model, val_rmse, cat_features
+            print(
+                f"\nCatBoost ENSEMBLE | CV RMSE: {study.best_value:.4f} "
+                f"| Val RMSE: {val_rmse:.4f} | Retrained on full data"
+            )
+
+            return final_models, val_rmse, cat_features_full
+
+        print(
+            f"\nCatBoost ENSEMBLE | CV RMSE: {study.best_value:.4f} "
+            f"| Val RMSE: {val_rmse:.4f}"
+        )
+
+        return models, val_rmse, cat_features
 
 
 def train_all_models(X_train, y_train, X_val, y_val, n_trials=30, retrain_on_full=True):
