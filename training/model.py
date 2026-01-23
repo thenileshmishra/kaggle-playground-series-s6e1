@@ -309,7 +309,6 @@ def train_catboost_with_optuna(
             ),
 
             # SUBSAMPLING
-            "rsm": trial.suggest_float("rsm", 0.5, 1.0),
             "bagging_temperature": trial.suggest_float(
                 "bagging_temperature", 0.0, 1.0
             ),
@@ -318,6 +317,9 @@ def train_catboost_with_optuna(
             "grow_policy": trial.suggest_categorical(
                 "grow_policy", ["SymmetricTree", "Lossguide"] if use_gpu else ["SymmetricTree", "Depthwise"]
             ),
+
+            # Bootstrap type (Bayesian required for bagging_temperature on GPU)
+            "bootstrap_type": "Bayesian",
 
             # NOISE REGULARIZATION
             "random_strength": trial.suggest_float(
@@ -328,6 +330,10 @@ def train_catboost_with_optuna(
             "task_type": task_type,
             "verbose": False,
         }
+
+        # rsm not supported on GPU for non-pairwise modes
+        if not use_gpu:
+            params["rsm"] = trial.suggest_float("rsm", 0.5, 1.0)
 
         rmse_scores = []
 
