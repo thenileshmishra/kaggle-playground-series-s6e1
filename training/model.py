@@ -62,8 +62,8 @@ def cv_rmse(model, X, y, cv=N_FOLDS):
     return -scores.mean(), scores.std()
 
 
-def train_linear_regression(X_train, y_train, X_val, y_val):
-    """Train Linear Regression with K-Fold CV."""
+def train_linear_regression(X_train, y_train, X_val, y_val, X_full=None, y_full=None):
+    """Train Linear Regression with K-Fold CV, then retrain on full data."""
     setup_mlflow()
     preprocessor = create_preprocessor(X_train)
 
@@ -90,15 +90,29 @@ def train_linear_regression(X_train, y_train, X_val, y_val):
         mlflow.log_metric("cv_rmse_mean", cv_mean)
         mlflow.log_metric("cv_rmse_std", cv_std)
         mlflow.log_metric("val_rmse", val_rmse)
-        mlflow.sklearn.log_model(pipeline, "model")
 
-        print(f"\nLinearRegression | CV RMSE: {cv_mean:.4f} (+/- {cv_std:.4f}) | Val RMSE: {val_rmse:.4f}")
+        # Retrain on full data (train + val) if provided
+        if X_full is not None and y_full is not None:
+            print("Retraining on full data (train + val)...")
+            full_preprocessor = create_preprocessor(X_full)
+            final_pipeline = Pipeline([
+                ("preprocessor", full_preprocessor),
+                ("regressor", LinearRegression())
+            ])
+            final_pipeline.fit(X_full, y_full)
+            mlflow.log_param("retrained_on_full_data", True)
+            mlflow.sklearn.log_model(final_pipeline, "model")
+            print(f"\nLinearRegression | CV RMSE: {cv_mean:.4f} (+/- {cv_std:.4f}) | Val RMSE: {val_rmse:.4f} | Retrained on full data")
+            return final_pipeline, val_rmse, full_preprocessor
+        else:
+            mlflow.sklearn.log_model(pipeline, "model")
+            print(f"\nLinearRegression | CV RMSE: {cv_mean:.4f} (+/- {cv_std:.4f}) | Val RMSE: {val_rmse:.4f}")
 
     return pipeline, val_rmse, preprocessor
 
 
-def train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials=30):
-    """Train Lasso with Optuna tuning and K-Fold CV."""
+def train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=None, y_full=None):
+    """Train Lasso with Optuna tuning and K-Fold CV, then retrain on full data."""
     setup_mlflow()
     preprocessor = create_preprocessor(X_train)
     X_train_t = preprocessor.fit_transform(X_train)
@@ -134,22 +148,34 @@ def train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials=30):
 
         mlflow.log_metric("cv_rmse", study.best_value)
         mlflow.log_metric("val_rmse", val_rmse)
-        mlflow.sklearn.log_model(model, "model")
 
-        print(f"Lasso | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
-
-    # Create full pipeline for prediction
-    full_pipeline = Pipeline([
-        ("preprocessor", create_preprocessor(X_train)),
-        ("regressor", Lasso(alpha=best_alpha, random_state=RANDOM_STATE, max_iter=10000))
-    ])
-    full_pipeline.fit(X_train, y_train)
+        # Retrain on full data (train + val) if provided
+        if X_full is not None and y_full is not None:
+            print("Retraining on full data (train + val)...")
+            full_pipeline = Pipeline([
+                ("preprocessor", create_preprocessor(X_full)),
+                ("regressor", Lasso(alpha=best_alpha, random_state=RANDOM_STATE, max_iter=10000))
+            ])
+            full_pipeline.fit(X_full, y_full)
+            mlflow.log_param("retrained_on_full_data", True)
+            mlflow.sklearn.log_model(full_pipeline, "model")
+            print(f"Lasso | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f} | Retrained on full data")
+            return full_pipeline, val_rmse, preprocessor
+        else:
+            # Create full pipeline for prediction
+            full_pipeline = Pipeline([
+                ("preprocessor", create_preprocessor(X_train)),
+                ("regressor", Lasso(alpha=best_alpha, random_state=RANDOM_STATE, max_iter=10000))
+            ])
+            full_pipeline.fit(X_train, y_train)
+            mlflow.sklearn.log_model(model, "model")
+            print(f"Lasso | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
 
     return full_pipeline, val_rmse, preprocessor
 
 
-def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30):
-    """Train CatBoost with Optuna tuning and K-Fold CV."""
+def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30, X_full=None, y_full=None):
+    """Train CatBoost with Optuna tuning and K-Fold CV, then retrain on full data."""
     setup_mlflow()
     _, categorical_cols = detect_column_types(X_train)
     cat_features = [X_train.columns.get_loc(col) for col in categorical_cols]
@@ -205,31 +231,61 @@ def train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials=30):
 
         mlflow.log_metric("cv_rmse", study.best_value)
         mlflow.log_metric("val_rmse", val_rmse)
-        mlflow.catboost.log_model(model, "model")
 
-        print(f"\nCatBoost | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
+        # Retrain on full data (train + val) if provided
+        if X_full is not None and y_full is not None:
+            print("Retraining on full data (train + val)...")
+            _, cat_cols_full = detect_column_types(X_full)
+            cat_features_full = [X_full.columns.get_loc(col) for col in cat_cols_full]
+
+            final_model = CatBoostRegressor(**best_params)
+            final_model.fit(X_full, y_full, cat_features=cat_features_full, verbose=100)
+            mlflow.log_param("retrained_on_full_data", True)
+            mlflow.catboost.log_model(final_model, "model")
+            print(f"\nCatBoost | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f} | Retrained on full data")
+            return final_model, val_rmse, cat_features_full
+        else:
+            mlflow.catboost.log_model(model, "model")
+            print(f"\nCatBoost | CV RMSE: {study.best_value:.4f} | Val RMSE: {val_rmse:.4f}")
 
     return model, val_rmse, cat_features
 
 
-def train_all_models(X_train, y_train, X_val, y_val, n_trials=30):
-    """Train all models and return results."""
+def train_all_models(X_train, y_train, X_val, y_val, n_trials=30, retrain_on_full=True):
+    """Train all models and return results.
+
+    Args:
+        X_train, y_train: Training data
+        X_val, y_val: Validation data
+        n_trials: Number of Optuna trials
+        retrain_on_full: If True, retrain best hyperparameters on train+val combined
+    """
+    import pandas as pd
+
     results = {}
+
+    # Combine train and val for final retraining
+    if retrain_on_full:
+        X_full = pd.concat([X_train, X_val], ignore_index=True)
+        y_full = pd.concat([y_train, y_val], ignore_index=True)
+        print(f"\nWill retrain final models on combined data: {len(X_full)} samples")
+    else:
+        X_full, y_full = None, None
 
     print("\n" + "=" * 60)
     print("TRAINING MODELS WITH K-FOLD CV AND OPTUNA")
     print("=" * 60)
 
     # Linear Regression
-    lr_model, lr_rmse, lr_prep = train_linear_regression(X_train, y_train, X_val, y_val)
+    lr_model, lr_rmse, lr_prep = train_linear_regression(X_train, y_train, X_val, y_val, X_full, y_full)
     results["linear_regression"] = {"model": lr_model, "rmse": lr_rmse, "preprocessor": lr_prep}
 
     # Lasso with Optuna
-    lasso_model, lasso_rmse, lasso_prep = train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials)
+    lasso_model, lasso_rmse, lasso_prep = train_lasso_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full)
     results["lasso"] = {"model": lasso_model, "rmse": lasso_rmse, "preprocessor": lasso_prep}
 
     # CatBoost with Optuna
-    cat_model, cat_rmse, cat_features = train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials)
+    cat_model, cat_rmse, cat_features = train_catboost_with_optuna(X_train, y_train, X_val, y_val, n_trials, X_full, y_full)
     results["catboost"] = {"model": cat_model, "rmse": cat_rmse, "cat_features": cat_features}
 
     # Summary
@@ -238,10 +294,13 @@ def train_all_models(X_train, y_train, X_val, y_val, n_trials=30):
     print("=" * 60)
     sorted_results = sorted(results.items(), key=lambda x: x[1]["rmse"])
     for name, data in sorted_results:
-        print(f"  {name:20s}: RMSE = {data['rmse']:.4f}")
+        retrained_note = " [retrained on full data]" if retrain_on_full else ""
+        print(f"  {name:20s}: RMSE = {data['rmse']:.4f}{retrained_note}")
     print("=" * 60)
 
     best_name = sorted_results[0][0]
     print(f"\nBest model: {best_name} (RMSE: {sorted_results[0][1]['rmse']:.4f})")
+    if retrain_on_full:
+        print("Note: Final models are retrained on full data (train + val) for better predictions")
 
     return results, best_name
