@@ -250,8 +250,8 @@ def train_catboost_with_optuna(
         # rsm not supported on GPU
         if not use_gpu:
             params["rsm"] = trial.suggest_float("rsm", 0.5, 1.0)
-            # ctr_border_count only on CPU
-            params["ctr_border_count"] = trial.suggest_int("ctr_border_count", 32, 255)
+            # border_count controls discretization resolution (CPU only)
+            params["border_count"] = trial.suggest_int("border_count", 32, 255)
 
         rmse_scores = []
 
